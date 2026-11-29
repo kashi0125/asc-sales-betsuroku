@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>川岸(本人のみ) 取り込み（1回だけ使用）</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#F2F4F7;font-family:'Helvetica Neue',Arial,sans-serif;color:#1A3A5C;padding:12px;max-width:640px;margin:0 auto}
+h1{font-size:18px;margin:6px 0 4px}
+.sub{font-size:12px;color:#666;margin-bottom:12px;line-height:1.7}
+.card{background:#fff;border-radius:12px;box-shadow:0 1px 4px rgba(0,0,0,.07);margin-bottom:12px;overflow:hidden}
+.card h2{font-size:15px;background:#1A3A5C;color:#fff;padding:10px 14px}
+.pad{padding:12px 14px}
+label.l{display:block;font-size:12px;color:#555;font-weight:600;margin-bottom:4px}
+input,select{width:100%;padding:11px 12px;font-size:15px;border:1.5px solid #D0D7E3;border-radius:10px;margin-bottom:10px;color:#1A3A5C;background:#fff}
+button{width:100%;padding:14px;border:none;border-radius:12px;background:#1A3A5C;color:#fff;font-size:16px;font-weight:700;cursor:pointer}
+button:disabled{background:#BCC3CF}
+.sum{font-size:13px;line-height:1.9}
+.sum b{font-size:14px}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{padding:5px 6px;border-bottom:1px solid #EEF1F5;text-align:right;white-space:nowrap}
+th{background:#F8FAFC;color:#666;font-weight:600}
+td:first-child,th:first-child{text-align:left}
+tr.skip td{color:#999;background:#FAFAFA}
+tr.warn td{background:#FEF2F2;color:#B91C1C}
+.tag{display:inline-block;padding:1px 6px;border-radius:6px;font-size:11px;font-weight:700}
+.new{background:#DCFCE7;color:#15803D}.sk{background:#E5E7EB;color:#555}.ng{background:#FEE2E2;color:#B91C1C}
+details summary{padding:10px 14px;font-size:13px;cursor:pointer;color:#2563A8}
+.msg{padding:10px 12px;border-radius:8px;font-size:13px;margin-bottom:12px;line-height:1.7}
+.err{background:#FEF2F2;color:#DC2626}.ok{background:#F0FDF4;color:#15803D}.info{background:#FFF7ED;color:#C2410C}
+.mono{font-variant-numeric:tabular-nums}
+</style>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+import { getAuth, signInWithEmailAndPassword, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
+import { getFirestore, doc, getDoc, setDoc, collection, getDocs, query, where } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyDSMlDysOQfsaQDmRxHepIcII301GEmXrc",
+  authDomain: "asc-sales.firebaseapp.com",
+  projectId: "asc-sales",
+  storageBucket: "asc-sales.firebasestorage.app",
+  messagingSenderId: "397341942869",
+  appId: "1:397341942869:web:b291915f87fe834d9ee0dc",
+  measurementId: "G-R17Y71S3TC"
+};
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+
+const DEFAULT_RATES={SS:{delivery:260,pickup:100},S:{delivery:520,pickup:150},A:{delivery:750,pickup:330},B:{delivery:800,pickup:430},C:{delivery:1580,pickup:540},D:{delivery:2600,pickup:900},E:{delivery:3090,pickup:1550},F:{delivery:3280,pickup:2290},G:{delivery:4080,pickup:2780}};
+const SIZES=Object.keys(DEFAULT_RATES);
+let RATES=DEFAULT_RATES, USERS=[], MG=[], PLAN=null, busy=false;
+
+const $=s=>document.querySelector(s);
+const n=v=>parseInt(v)||0;
+const yen=v=>(v<0?"-":"")+"¥"+Math.abs(v).toLocaleString("ja-JP");
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const dl=d=>{const x=new Date(d+"T00:00:00");return `${x.getMonth()+1}/${x.getDate()}(${"日月火水木金土"[x.getDay()]})`};
+const base=e=>SIZES.reduce((t,s)=>t+n(e?.[s]?.delivery)*RATES[s].delivery+n(e?.[s]?.pickup)*RATES[s].pickup,0);
+const opt=e=>(e?.options||[]).reduce((t,o)=>t+n(o.amount),0);
+const total=e=>base(e)+opt(e);
+const hasSales=e=>SIZES.some(s=>n(e?.[s]?.delivery)+n(e?.[s]?.pickup)>0)||(e?.options||[]).some(o=>n(o.amount)!==0);
+const detail=e=>{const f=k=>SIZES.map(s=>{const c=n(e?.[s]?.[k]);return c?s+c:""}).filter(Boolean).join(" ");const a=f("delivery"),b=f("pickup");return [a&&"配 "+a,b&&"集 "+b,...(e.options||[]).map(o=>`${o.label||"オプション"} ${o.amount}`),e.memo&&"📝"+e.memo].filter(Boolean).join(" / ")};
+function msg(html,cls){$("#msg").innerHTML=html?`<div class="msg ${cls}">${html}</div>`:""}
+
+window.doLogin=async()=>{
+  const em=$("#em").value.trim(), pw=$("#pw").value;
+  if(!em||!pw) return msg("メールアドレスとパスワードを入力してください","err");
+  try{ await signInWithEmailAndPassword(auth,em,pw); }catch{ msg("ログインできませんでした","err"); }
+};
+
+onAuthStateChanged(auth, async u=>{
+  if(!u){ $("#login").style.display="block"; $("#main").style.display="none"; return; }
+  $("#login").style.display="none"; msg("読み込み中…","info");
+  try{
+    const me=await getDoc(doc(db,"users",u.uid));
+    if(!me.exists()||me.data().role!=="admin"){ msg("管理者アカウントでログインしてください","err"); return; }
+    let r=await getDoc(doc(db,"mg_settings","rates")); if(!r.exists()) r=await getDoc(doc(db,"settings","rates")); if(r.exists()) RATES=r.data();
+    USERS=(await getDocs(collection(db,"users"))).docs.map(d=>({uid:d.id,...d.data()}));
+    MG=(await getDocs(collection(db,"mg_staff"))).docs.map(d=>({uid:d.id,...d.data()})).sort((a,b)=>(a.order??0)-(b.order??0));
+    $("#main").style.display="block";
+    renderPickers(); await buildPlan();
+  }catch(e){ msg("読み込みに失敗しました: "+esc(e.message),"err"); }
+});
+
+function pickerHtml(id,label,list,pred){
+  const hit=list.filter(pred);
+  const opts=['<option value="">（選んでください）</option>',...list.map(s=>`<option value="${s.uid}" ${hit.length===1&&hit[0].uid===s.uid?"selected":""}>${esc(s.name)}</option>`)].join("");
+  return `<label class="l">${label}</label><select id="${id}" onchange="buildPlan()">${opts}</select>`;
+}
+function renderPickers(){
+  const nm=s=>(s.name||"").replace(/\s/g,"");
+  $("#pickers").innerHTML=
+    pickerHtml("src","① 元の「売上記録アプリ」の川岸（麻田を含む数字）",USERS,s=>nm(s).startsWith("川岸"))+
+    pickerHtml("sub","② 「売上記録【別録】」の麻田（引く数字）",MG,s=>nm(s).startsWith("麻田"))+
+    pickerHtml("dst","③ 「売上記録【別録】」の川岸(本人のみ)（入れる先）",MG,s=>nm(s).includes("本人のみ"))+
+    `<label class="l">④ この日まで（含む）を取り込む</label><input type="date" id="cut" value="2026-11-28" onchange="buildPlan()">`;
+}
+
+// 川岸 − 麻田 を、サイズ別・配達/集荷別に計算
+function diffEntry(k,a,asadaName){
+  const e={options:[]}; let neg=false;
+  SIZES.forEach(s=>{
+    const d=n(k?.[s]?.delivery)-n(a?.[s]?.delivery), p=n(k?.[s]?.pickup)-n(a?.[s]?.pickup);
+    if(d<0||p<0) neg=true;
+    e[s]={delivery:d>0?String(d):"",pickup:p>0?String(p):""};
+  });
+  const ko=(k?.options||[]).filter(o=>n(o.amount)!==0).map(o=>({label:o.label||"",amount:String(n(o.amount))}));
+  (a?.options||[]).forEach(o=>{
+    const amt=n(o.amount); if(!amt) return;
+    const i=ko.findIndex(x=>x.label===(o.label||"")&&n(x.amount)===amt);
+    if(i>=0) ko.splice(i,1); else ko.push({label:`（${asadaName}分）${o.label||"オプション"}`,amount:String(-amt)});
+  });
+  e.options=ko;
+  if(k?.memo) e.memo=k.memo;
+  return {entry:e,neg};
+}
+
+window.buildPlan=async()=>{
+  if(busy) return;
+  const src=$("#src").value, sub=$("#sub").value, dst=$("#dst").value, cut=$("#cut").value;
+  PLAN=null; $("#plan").innerHTML=""; $("#go").disabled=true;
+  if(!src||!sub||!dst||!cut){ msg("①〜④を選んでください","info"); return; }
+  if(sub===dst){ msg("②と③が同じスタッフです","err"); return; }
+  busy=true; msg("両方のアプリの記録を読み込み中…","info");
+  try{
+    const asadaName=MG.find(s=>s.uid===sub)?.name||"麻田";
+    const K={}, A={}, T={};
+    (await getDocs(query(collection(db,"records"),where("uid","==",src)))).docs.forEach(d=>{const x=d.data();K[x.date]=x.entry||{};});
+    (await getDocs(query(collection(db,"mg_records"),where("uid","==",sub)))).docs.forEach(d=>{const x=d.data();A[x.date]=x.entry||{};});
+    (await getDocs(query(collection(db,"mg_records"),where("uid","==",dst)))).docs.forEach(d=>{const x=d.data();T[x.date]=x.entry||{};});
+    const rows=Object.keys(K).filter(d=>d<=cut).sort().map(date=>{
+      const k=K[date], a=A[date]||{}, {entry,neg}=diffEntry(k,a,asadaName);
+      let st="new";
+      if(T[date]) st="exist"; else if(neg) st="neg"; else if(!hasSales(entry)) st="zero";
+      return {date,k,a,entry,kt:total(k),at:total(a),nt:total(entry),st,existing:T[date]};
+    }).filter(r=>hasSales(r.k)||hasSales(r.a)||r.st==="exist");
+    const onlyA=Object.keys(A).filter(d=>d<=cut&&hasSales(A[d])&&!(K[d]&&hasSales(K[d]))).sort();
+    PLAN={dst,rows,onlyA,asadaName};
+    render();
+  }catch(e){ msg("読み込みに失敗しました: "+esc(e.message),"err"); }
+  busy=false;
+};
+
+function render(){
+  const rows=PLAN.rows, news=rows.filter(r=>r.st==="new");
+  const cnt=s=>rows.filter(r=>r.st===s);
+  const months={}; news.forEach(r=>{const m=+r.date.slice(5,7);const v=(months[m]=months[m]||{d:0,t:0});v.d++;v.t+=r.nt;});
+  const tag={new:'<span class="tag new">新規</span>',exist:'<span class="tag sk">入力済み</span>',neg:'<span class="tag ng">麻田が多い</span>',zero:'<span class="tag sk">本人分なし</span>'};
+  const body=rows.map(r=>`<tr class="${r.st==="neg"?"warn":r.st==="new"?"":"skip"}"><td>${dl(r.date)}</td><td class="mono">${yen(r.kt)}</td><td class="mono">${yen(r.at)}</td><td class="mono"><b>${yen(r.nt)}</b></td><td>${tag[r.st]}</td></tr>`).join("");
+  $("#plan").innerHTML=`<div class="card"><h2>照合結果</h2>
+    <div class="pad sum">新しく入る日：<b>${news.length}日</b>（${yen(news.reduce((t,r)=>t+r.nt,0))}）<br>
+    ${Object.entries(months).map(([m,v])=>`${m}月 ${v.d}日 ${yen(v.t)}`).join("　")||"—"}<br>
+    入力済みでスキップ：<b>${cnt("exist").length}日</b>　本人分なし（0円）：<b>${cnt("zero").length}日</b><br>
+    <span style="color:#B91C1C">麻田の方が多くて登録しない日：<b>${cnt("neg").length}日</b>${cnt("neg").length?"（"+cnt("neg").map(r=>dl(r.date)).join(" ")+"）":""}</span><br>
+    <span style="color:#666">川岸の記録がなく麻田だけの日：${PLAN.onlyA.length}日（川岸(本人のみ)には入れません）</span></div>
+    <details><summary>1日ごとの内容を見る（${rows.length}日）</summary>
+    <table><tr><th>日付</th><th>川岸</th><th>麻田</th><th>本人のみ</th><th>状態</th></tr>${body}</table>
+    <div style="padding:8px 14px;font-size:11px;color:#888;line-height:1.7">「本人のみ」＝川岸 − 麻田（サイズ別の件数を引き算し、オプションも引きます）。</div></details></div>`;
+  if(cnt("neg").length) msg("麻田の件数が川岸より多い日があります（赤い行）。その日は登録しません。内容を確認してください。","err");
+  else if(!news.length) msg("新しく入る記録はありません。","ok");
+  else msg(`新しく入る記録は合計 <b>${news.length}日</b> です。内容を確認してから下のボタンを押してください。入力済みの日は変更しません。`,"info");
+  $("#go").disabled=!news.length;
+}
+
+window.runImport=async()=>{
+  const todo=PLAN.rows.filter(r=>r.st==="new");
+  if(!todo.length||!confirm(`${todo.length}日分を川岸(本人のみ)に登録します。よろしいですか？`)) return;
+  busy=true; $("#go").disabled=true; let done=0;
+  try{
+    for(const r of todo){
+      const ref=doc(db,"mg_records",`${PLAN.dst}_${r.date}`);
+      if((await getDoc(ref)).exists()){ done++; continue; }
+      await setDoc(ref,{uid:PLAN.dst,date:r.date,entry:r.entry});
+      done++; $("#go").textContent=`登録中… ${done}/${todo.length}`;
+    }
+    $("#go").textContent="登録する"; busy=false; await buildPlan();
+    msg(`✅ ${todo.length}日分の登録が終わりました。別録アプリで川岸(本人のみ)の月次・年次集計を確認してください。確認できたらこのページはリポジトリから削除してください。`,"ok");
+  }catch(e){
+    busy=false; $("#go").textContent="登録する"; $("#go").disabled=false;
+    msg(`途中で止まりました（${done}/${todo.length}）: ${esc(e.message)}<br>もう一度押すと、登録済みの日を飛ばして続きから再開します。`,"err");
+  }
+};
+</script>
+</head>
+<body>
+<h1>📥 川岸(本人のみ) の取り込み</h1>
+<div class="sub">元アプリの川岸（麻田を含む）から別録の麻田を引いて、別録の「川岸(本人のみ)」に入れます。管理者専用・1回だけ使うページです。<br>川岸(本人のみ)に記録がある日は変更しません。何度開いても二重登録にはなりません。</div>
+<div id="msg"></div>
+<div id="login" class="card" style="display:none"><div class="pad">
+  <input id="em" type="email" placeholder="管理者のメールアドレス">
+  <input id="pw" type="password" placeholder="パスワード" onkeydown="event.key==='Enter'&&doLogin()">
+  <button onclick="doLogin()">ログイン</button>
+</div></div>
+<div id="main" style="display:none">
+  <div class="card"><h2>対応するスタッフ</h2><div class="pad" id="pickers"></div></div>
+  <div id="plan"></div>
+  <button id="go" onclick="runImport()" disabled>登録する</button>
+  <div style="height:40px"></div>
+</div>
+</body>
+</html>
